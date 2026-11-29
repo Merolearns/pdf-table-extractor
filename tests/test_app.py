@@ -90,6 +90,20 @@ def test_rejects_oversized_upload_with_app_error_page(client):
     assert "PDF Table Extractor" in html
 
 
+def test_api_rejects_oversized_upload_as_json(client):
+    # Same 10 MB limit, but the API speaks JSON — an HTML error page
+    # would leave a client with nothing to parse.
+    big = b"%PDF-1.4" + b"x" * (10 * 1024 * 1024 + 1)
+    resp = client.post(
+        "/api/extract",
+        data={"pdf": (io.BytesIO(big), "big.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 413
+    assert resp.is_json
+    assert "10 MB" in resp.get_json()["error"]
+
+
 def test_serve_pdf_roundtrip(client, sample_bytes):
     file_id = extract_file_id(client, sample_bytes)
     resp = client.get(f"/pdf/{file_id}")

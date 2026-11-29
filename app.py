@@ -84,6 +84,10 @@ def file_too_large(error):
     # MAX_CONTENT_LENGTH fires before the route runs, so an oversized
     # upload would otherwise land on Werkzeug's bare error page with no
     # way back to the extractor.
+    if request.path.startswith("/api/"):
+        # The API speaks JSON everywhere else, so its errors do too —
+        # an HTML error page would leave a client with nothing to parse.
+        return jsonify({"error": "That file is over the 10 MB limit — try a smaller PDF."}), 413
     return render_template(
         "index.html",
         error="That file is over the 10 MB limit — try a smaller PDF.",
