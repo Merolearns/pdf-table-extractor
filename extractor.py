@@ -16,9 +16,20 @@ LATTICE_SETTINGS = {"vertical_strategy": "lines", "horizontal_strategy": "lines"
 STREAM_SETTINGS = {"vertical_strategy": "text", "horizontal_strategy": "text"}
 
 # Stream detection needs at least this many cleaned rows to count as a table.
-# It keeps wrapped prose (which the text strategy often mistakes for rows)
-# out of the results.
+# It keeps short wrapped prose (which the text strategy often mistakes for
+# rows) out of the results; longer paragraphs are caught by the
+# word-crossing check in _split_stream_table.
 MIN_STREAM_ROWS = 3
+
+# A stream group is prose, not a table, when words routinely straddle the
+# column boundaries — that straddling is what chops "by" into "b" | "y".
+# Words in a real table sit inside their columns. Reject a group when
+# more than this share of its word-bearing rows contain a crossing word,
+# provided at least MIN_CROSSING_WORDS words cross in total (so one long
+# word in a tight column, or a lone spanning header row, can't sink a
+# small table).
+MAX_CROSSING_ROW_SHARE = 0.25
+MIN_CROSSING_WORDS = 3
 
 
 def clean_table(rows):
@@ -35,13 +46,55 @@ def clean_table(rows):
     return [[row[i] for i in keep] for row in padded]
 
 
-def _split_stream_table(table):
+def _column_boundaries(table):
+    """Interior column x-boundaries of a stream-detected table."""
+    edges = sorted({
+        round(x, 1)
+        for row in table.rows for cell in row.cells if cell
+        for x in (cell[0], cell[2])
+    })
+    return edges[1:-1] if len(edges) > 2 else []
+
+
+def _looks_like_prose(table, row_indexes, boundaries, words):
+    """True when a group's words routinely straddle column boundaries.
+
+    See MAX_CROSSING_ROW_SHARE. Rows with no words (spacer bands) don't
+    count either way.
+    """
+    if not boundaries or not words:
+        return False
+    word_rows = 0
+    crossing_rows = 0
+    crossing_words = 0
+    for i in row_indexes:
+        _x0, top, _x1, bottom = table.rows[i].bbox
+        row_words = [w for w in words
+                     if top <= (w["top"] + w["bottom"]) / 2 <= bottom]
+        if not row_words:
+            continue
+        word_rows += 1
+        crossed = [w for w in row_words
+                   if any(w["x0"] < b - 0.5 and w["x1"] > b + 0.5
+                          for b in boundaries)]
+        crossing_words += len(crossed)
+        if crossed:
+            crossing_rows += 1
+    return (word_rows > 0
+            and crossing_words >= MIN_CROSSING_WORDS
+            and crossing_rows / word_rows > MAX_CROSSING_ROW_SHARE)
+
+
+def _split_stream_table(table, words=None):
     """Split one stream-detected table into real tables.
 
     The text strategy tiles the whole text region into row bands, so wrapped
     prose lines become abnormally tall bands mixed in with the table rows.
     Tall bands are split points; only groups with at least MIN_STREAM_ROWS
-    cleaned rows are kept as tables.
+    cleaned rows are kept as tables. Row count alone can't keep prose
+    out — an ordinary paragraph has 3-6 lines — so a group whose words
+    routinely straddle the column boundaries is also rejected as prose
+    (see _looks_like_prose).
     """
     raw = table.extract()
     heights = [row.bbox[3] - row.bbox[1] for row in table.rows]
@@ -49,28 +102,36 @@ def _split_stream_table(table):
         # A stream-detected table with no rows has no median height to
         # split on; there is nothing to extract from it.
         return []
+    if words is None:
+        page = getattr(table, "page", None)
+        words = page.extract_words() if page is not None else []
+    boundaries = _column_boundaries(table)
     median = sorted(heights)[len(heights) // 2]
     groups, current = [], []
-    for row, height in zip(raw, heights):
+    for i, height in enumerate(heights):
         if current and height > 1.6 * median:
             groups.append(current)
             current = []
-        current.append(row)
+        current.append(i)
     if current:
         groups.append(current)
     tables = []
     for group in groups:
-        cleaned = clean_table(group)
-        if len(cleaned) >= MIN_STREAM_ROWS:
-            tables.append(cleaned)
+        cleaned = clean_table([raw[i] for i in group])
+        if len(cleaned) < MIN_STREAM_ROWS:
+            continue
+        if _looks_like_prose(table, group, boundaries, words):
+            continue
+        tables.append(cleaned)
     return tables
 
 
 def _extract_stream(page):
     """Stream extraction with prose filtering (see _split_stream_table)."""
     tables = []
+    words = page.extract_words()
     for table in page.find_tables(STREAM_SETTINGS):
-        for rows in _split_stream_table(table):
+        for rows in _split_stream_table(table, words):
             tables.append(rows)
     return tables
 
@@ -142,9 +203,11 @@ def extract_tables(pdf_bytes, method="auto", max_pages=20):
      "method": "lattice"|"stream", "rows": list of row lists,
      "nrows": int, "ncols": int}.
 
-    Stream detection keeps only tables with 3+ rows (see MIN_STREAM_ROWS);
-    tiny line-less tables may be missed. Scanned/image PDFs have no text
-    to extract and return nothing.
+    Stream detection keeps only tables with 3+ rows (see MIN_STREAM_ROWS)
+    and rejects prose paragraphs beside a line-less table (their words
+    straddle the column boundaries; see _looks_like_prose). Tiny line-less
+    tables may be missed. Scanned/image PDFs have no text to extract and
+    return nothing.
     """
     if method not in ("auto", "lattice", "stream"):
         raise ValueError("method must be 'auto', 'lattice' or 'stream'")

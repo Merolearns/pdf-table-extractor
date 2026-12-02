@@ -69,6 +69,58 @@ def test_sample_report_extracts_both_tables():
     assert not any("whitespace" in " ".join(r) for r in expenses["rows"])
 
 
+def test_long_prose_paragraph_is_not_a_table(tmp_path):
+    # A paragraph of 3+ lines beside a line-less table used to come back
+    # as a second, bogus table — its text chopped mid-word at the
+    # table's column boundaries ("by" -> "b" | "y"). The row-count
+    # filter couldn't stop it (ordinary paragraphs have 3-6 lines);
+    # the word-crossing check does. The bundled sample escapes only
+    # because its paragraphs are exactly 2 lines.
+    styles = getSampleStyleSheet()
+    prose = (
+        "The table below lists operating expenses by category for the "
+        "last three fiscal years. Figures are taken from the audited "
+        "annual reports and are shown in thousands of dollars. Unlike "
+        "the sales table on the previous page, this table uses no grid "
+        "lines at all; the columns are separated only by whitespace, "
+        "which is how the finance team exports it."
+    )
+    expenses = [
+        ["Category", "2024", "2025", "2026"],
+        ["Payroll", "1820", "1940", "2085"],
+        ["Facilities", "640", "655", "690"],
+        ["Marketing", "480", "530", "575"],
+        ["Travel", "150", "165", "180"],
+    ]
+    t = Table(expenses, colWidths=[2.4 * inch] + [1.0 * inch] * 3)
+    t.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, 0), 1.25, colors.black),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story = [
+        Paragraph("Operating Expenses - FY 2026", styles["Title"]),
+        Spacer(1, 0.2 * inch),
+        Paragraph(prose, styles["Normal"]),
+        Spacer(1, 0.25 * inch),
+        t,
+        Spacer(1, 0.25 * inch),
+        Paragraph(prose, styles["Normal"]),
+    ]
+    path = str(tmp_path / "prose.pdf")
+    SimpleDocTemplate(path, pagesize=letter).build(story)
+    with open(path, "rb") as f:
+        data = f.read()
+
+    for method in ("stream", "auto"):
+        tables, pages = extract_tables(data, method=method)
+        assert pages == 1
+        assert len(tables) == 1
+        assert tables[0]["rows"] == expenses
+
+
 def test_two_ruled_tables(two_table_pdf):
     tables, pages = extract_tables(two_table_pdf)
     assert pages == 1
