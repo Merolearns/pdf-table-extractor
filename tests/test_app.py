@@ -139,6 +139,16 @@ def test_download_all_zip(client, sample_bytes):
     assert all(n.endswith(".csv") for n in names)
 
 
+def test_traversal_filename_stripped_from_zip(client, sample_bytes):
+    resp = upload(client, sample_bytes, filename="../../evil.pdf")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    marker = "/page-img/"
+    file_id = html[html.index(marker) + len(marker):][:32]
+    names = zipfile.ZipFile(io.BytesIO(client.get(f"/csv-all/{file_id}").data)).namelist()
+    assert names == ["evil_table1_p1.csv", "evil_table2_p2.csv"]
+
+
 def test_bad_csv_index_404(client, sample_bytes):
     file_id = extract_file_id(client, sample_bytes)
     assert client.get(f"/csv/{file_id}/99").status_code == 404

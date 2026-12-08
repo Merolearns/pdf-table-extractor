@@ -42,6 +42,9 @@ MAX_SCAN_PAGES = 20
 
 
 def store_file(name, data, tables=None):
+    # A crafted multipart filename ("../../evil.pdf") would otherwise flow
+    # into download names and ZIP entry paths verbatim.
+    name = os.path.basename(name.replace("\\", "/")) or "upload.pdf"
     file_id = uuid.uuid4().hex
     FILE_STORE[file_id] = {"name": name, "data": data, "tables": tables or []}
     while len(FILE_STORE) > MAX_STORED_FILES:
