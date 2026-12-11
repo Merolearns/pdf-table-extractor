@@ -275,3 +275,20 @@ def test_long_pdf_warns_only_first_20_pages_scanned(client, tmp_path, sample_byt
     # A short PDF shows no such notice.
     resp = upload(client, sample_bytes)
     assert "Only the first" not in resp.get_data(as_text=True)
+
+
+def test_download_csv_filename_is_quoted(client, sample_bytes):
+    # An upload name with spaces/non-ASCII used to go into the
+    # Content-Disposition header unquoted and raw, so browsers could
+    # truncate or mangle the saved name. It now goes through send_file
+    # like the ZIP download: quoted, with an RFC 5987 filename* form.
+    resp = upload(client, sample_bytes, filename="my résumé.pdf")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    marker = "/page-img/"
+    file_id = html[html.index(marker) + len(marker):][:32]
+    resp = client.get(f"/csv/{file_id}/0")
+    assert resp.status_code == 200
+    disposition = resp.headers["Content-Disposition"]
+    assert 'filename="my resume_table1.csv"' in disposition
+    assert "filename*=UTF-8''my%20r%C3%A9sum%C3%A9_table1.csv" in disposition

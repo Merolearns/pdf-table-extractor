@@ -256,11 +256,32 @@ def render_page(pdf_bytes, page_number, resolution=110):
         return buf.getvalue()
 
 
+def _csv_safe(cell):
+    """Neutralize spreadsheet formulas hiding in extracted cell text.
+
+    A cell like "=2+2" or "@SUM(A1:A2)" from a PDF would run as a formula
+    when the CSV is opened in a spreadsheet, so it gets a leading
+    apostrophe (shown as text, not evaluated). Plain signed numbers
+    ("-5", "+5") are data, not formulas, and pass through untouched.
+    """
+    text = cell.strip()
+    if not text:
+        return cell
+    if text[0] in ("=", "@"):
+        return "'" + cell
+    if text[0] in ("+", "-"):
+        try:
+            float(text)
+        except ValueError:
+            return "'" + cell
+    return cell
+
+
 def table_to_csv(rows):
     """Render cleaned table rows as a CSV string (fields quoted only when needed)."""
     import csv
 
     buf = io.StringIO()
     writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
-    writer.writerows(rows)
+    writer.writerows([[_csv_safe(cell) for cell in row] for row in rows])
     return buf.getvalue()

@@ -11,8 +11,7 @@ import uuid
 import zipfile
 from collections import OrderedDict
 
-from flask import (Flask, Response, abort, jsonify, render_template, request,
-                   send_file)
+from flask import Flask, abort, jsonify, render_template, request, send_file
 
 from extractor import extract_tables, render_page, table_to_csv
 
@@ -195,10 +194,14 @@ def download_csv(file_id, table_index):
     except (IndexError, Exception):
         abort(404)
     name = f"{entry['name'].rsplit('.', 1)[0]}_table{table_index + 1}.csv"
-    return Response(
-        table_to_csv(rows),
+    # send_file quotes the name and adds the RFC 5987 filename* form, so
+    # an upload like "my résumé.pdf" downloads with its name intact; the
+    # hand-rolled header this replaced sent it unquoted and raw.
+    return send_file(
+        io.BytesIO(table_to_csv(rows).encode("utf-8")),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={name}"},
+        as_attachment=True,
+        download_name=name,
     )
 
 

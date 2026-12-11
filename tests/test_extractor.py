@@ -216,3 +216,11 @@ def test_max_pages_respected():
     tables, pages = extract_tables(story_pdf.getvalue(), max_pages=2)
     assert pages == 5
     assert tables == []
+
+
+def test_table_to_csv_neutralizes_formula_cells():
+    # Extracted cell text is untrusted: "=2+2" or "@SUM(A1:A2)" would run
+    # as a formula when the CSV is opened in a spreadsheet, so those get
+    # a leading apostrophe. Plain signed numbers are data and pass through.
+    rows = [["=2+2", "@SUM(A1:A2)", "-5", "+5", "plain"]]
+    assert table_to_csv(rows).splitlines()[0] == "'=2+2,'@SUM(A1:A2),-5,+5,plain"
